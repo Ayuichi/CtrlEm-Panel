@@ -18,6 +18,9 @@ const LITTERBOX = 'https://litterbox.catbox.moe/resources/internals/api.php';
 const POMF = 'https://pomf.lain.la/upload.php';
 const CATBOX_MAX = 200 * 1024 * 1024;
 const POMF_MAX = 1024 * 1024 * 1024;
+const NODE616_MAX = 50 * 1000 * 1000;
+const CYX_MAX = 125 * 1024 * 1024;
+const STOW_MAX = 256 * 1024 * 1024;
 const EXPIRY_MS = { '1h': 3600e3, '12h': 12 * 3600e3, '24h': 24 * 3600e3, '72h': 72 * 3600e3 };
 const REUSE_MARGIN_MS = 10 * 60e3; // don't reuse a link that dies within 10 minutes
 
@@ -97,7 +100,7 @@ function kindOf(type, name) {
 const jobs = new Map(); // id -> { id, state, received, sent, total, entry, error, updated }
 
 function publicJob(j) {
-  return { id: j.id, state: j.state, received: j.received, sent: j.sent, total: j.total, entry: j.entry, error: j.error, host: j.host || '' };
+  return { id: j.id, state: j.state, received: j.received, sent: j.sent, total: j.total, entry: j.entry, error: j.error, host: j.host || '', cached: !!j.cached };
 }
 
 let albums = readJson(ALBUMS_FILE, []);
@@ -164,6 +167,9 @@ function libraryView(entry) {
   const still = entry && (entry.kind === 'image' || entry.kind === 'video');
   return Object.assign({}, entry, { thumb: !!(still && thumbReady(entry.hash)) });
 }
+function byLibraryName(a, b) {
+  return String(a && a.name || '').localeCompare(String(b && b.name || ''), undefined, { sensitivity: 'base', numeric: true });
+}
 function issuePreviewTicket(hash) {
   const now = Date.now();
   for (const [token, row] of previewTickets) {
@@ -226,6 +232,10 @@ function safeFileName(name) {
 const HOSTS = {
   pone: { id: 'pone', label: 'pone.rs', limit: 1024 * 1024 * 1024 },
   catbox: { id: 'catbox', label: 'Catbox', limit: CATBOX_MAX },
+  pomf: { id: 'pomf', label: 'Pomf', limit: POMF_MAX },
+  node616: { id: 'node616', label: '616 Node', limit: NODE616_MAX },
+  cyx: { id: 'cyx', label: 'CYX Share', limit: CYX_MAX },
+  stow: { id: 'stow', label: 'stow.im', limit: STOW_MAX },
 };
 
 function uploadMultipart(endpoint, fields, fileField, file, name, type, job, label, signal) {
@@ -291,13 +301,41 @@ function uploadMultipart(endpoint, fields, fileField, file, name, type, job, lab
   });
 }
 
-async function uploadToHost(hostId, file, name, type, job) {
+async function uploadToHost(hostId, file, name, type, job, signal) {
   if (hostId === 'catbox') {
-    const body = await uploadMultipart(CATBOX, { reqtype: 'fileupload' }, 'fileToUpload', file, name, type, job);
+    const body = await uploadMultipart(CATBOX, { reqtype: 'fileupload' }, 'fileToUpload', file, name, type, job, 'Catbox', signal);
     if (!isHttpUrl(body)) throw new Error('Catbox: ' + body.slice(0, 200));
     return body;
   }
-  const body = await uploadMultipart('https://pone.rs/upload', {}, 'files[]', file, name, type, job);
+  if (hostId === 'pomf') {
+    const body = await uploadMultipart(POMF, {}, 'files[]', file, name, type, job, 'Pomf', signal);
+    let data;
+    try { data = JSON.parse(body); } catch { throw new Error('Pomf: ' + body.slice(0, 200)); }
+    const link = data && data.files && data.files[0] && data.files[0].url;
+    if (!data.success || !isHttpUrl(link) || !isPomfUrl(link)) throw new Error('Pomf: ' + body.slice(0, 200));
+    return link;
+  }
+  if (hostId === 'node616' || hostId === 'cyx') {
+    const label = hostId === 'node616' ? '616 Node' : 'CYX Share';
+    const endpoint = hostId === 'node616' ? 'https://616169.xyz/' : 'https://share.cyx.su/';
+    const body = await uploadMultipart(endpoint, {}, 'file', file, name, type, job, label, signal);
+    const trimmed = body.trim();
+    let link = isHttpUrl(trimmed) ? trimmed : '';
+    if (!link) {
+      try { const data = JSON.parse(trimmed); if (data && isHttpUrl(data.url)) link = data.url; } catch { /* plain text miss */ }
+    }
+    if (!link) throw new Error(label + ': ' + body.slice(0, 200));
+    return link;
+  }
+  if (hostId === 'stow') {
+    const body = await uploadMultipart('https://stow.im/', { formatted: 'true' }, 'files[]', file, name, type, job, 'stow.im', signal);
+    let data;
+    try { data = JSON.parse(body); } catch { throw new Error('stow.im: ' + body.slice(0, 200)); }
+    const link = data && data.results && data.results[0] && data.results[0].url;
+    if (!data.success || !isHttpUrl(link)) throw new Error('stow.im: ' + body.slice(0, 200));
+    return link;
+  }
+  const body = await uploadMultipart('https://pone.rs/upload', {}, 'files[]', file, name, type, job, 'pone.rs', signal);
   let data;
   try { data = JSON.parse(body); } catch { throw new Error('pone.rs: ' + body.slice(0, 200)); }
   const link = data && data.files && data.files[0] && data.files[0].url;
@@ -305,28 +343,48 @@ async function uploadToHost(hostId, file, name, type, job) {
   return link;
 }
 
-// pomf-mirrors.json: source URL -> Pomf URL. Library entries also keep pomfUrl when the source matches.
+// pomf-mirrors.json: source URL -> spare URL. Library entries also keep pomfUrl when the source matches.
+// A spare link can be Pomf, Catbox, 616 Node, stow.im, or CYX Share. The field name stays pomfUrl.
 let pomfMirrors = readJson(MIRRORS_FILE, {});
 if (!pomfMirrors || typeof pomfMirrors !== 'object' || Array.isArray(pomfMirrors)) pomfMirrors = {};
 const saveMirrors = () => saveSoon(MIRRORS_FILE, () => pomfMirrors);
+
+const SPARE_HOSTS = ['pomf', 'catbox', 'node616', 'cyx', 'stow'];
 
 function linkHost(value) {
   try {
     return new URL(String(value || '')).hostname.toLowerCase().replace(/\.$/, '');
   } catch { return ''; }
 }
-function isPomfUrl(value) {
+function hostMatches(hostId, value) {
   const host = linkHost(value);
-  return host === 'pomf.lain.la' || host === 'pomf2.lain.la';
+  if (!host) return false;
+  if (hostId === 'pomf') return host === 'pomf.lain.la' || host === 'pomf2.lain.la';
+  if (hostId === 'catbox') return host === 'files.catbox.moe' || host.endsWith('.catbox.moe');
+  if (hostId === 'node616') return host === '616169.xyz' || host.endsWith('.616169.xyz');
+  if (hostId === 'cyx') return host === 'share.cyx.su' || host.endsWith('.cyx.su');
+  if (hostId === 'stow') return host === 'stow.im' || host.endsWith('.stow.im');
+  return false;
+}
+function isAltHost(value) {
+  return SPARE_HOSTS.some(id => hostMatches(id, value));
+}
+function isPomfUrl(value) {
+  return hostMatches('pomf', value);
 }
 // Pomf is a stand-in for u.pone.rs. A saved link on any other host is sent as it is.
 function isPoneUrl(value) {
   return linkHost(value) === 'u.pone.rs';
 }
+function httpError(status, message) {
+  const err = new Error(message);
+  err.status = status;
+  return err;
+}
 function rememberedPomf(url) {
-  if (isHttpUrl(pomfMirrors[url]) && isPomfUrl(pomfMirrors[url])) return pomfMirrors[url];
+  if (isHttpUrl(pomfMirrors[url]) && isAltHost(pomfMirrors[url])) return pomfMirrors[url];
   for (const entry of Object.values(library)) {
-    if (entry && entry.url === url && isHttpUrl(entry.pomfUrl) && isPomfUrl(entry.pomfUrl)) return entry.pomfUrl;
+    if (entry && entry.url === url && isHttpUrl(entry.pomfUrl) && isAltHost(entry.pomfUrl)) return entry.pomfUrl;
   }
   return '';
 }
@@ -464,7 +522,8 @@ function queueMirror(fn) {
 }
 
 async function mirrorToPomf(url, name, signal) {
-  if (isPomfUrl(url) || !isPoneUrl(url)) return url;
+  // Already on a host a marked person can download. Do not copy it again.
+  if (isAltHost(url) || !isPoneUrl(url)) return url;
   const known = rememberedPomf(url);
   if (known) return known;
   return queueMirror(async () => {
@@ -487,11 +546,55 @@ async function mirrorToPomf(url, name, signal) {
   });
 }
 
+// One spare copy of a library file that still lives on pone.rs.
+// The library URL stays the pone.rs link. pomfUrl is the spare.
+async function copySecondary(entry, hostId, signal) {
+  if (isAltHost(entry.url)) return { pomfUrl: entry.url, already: true, host: hostId };
+  const known = (isHttpUrl(entry.pomfUrl) && isAltHost(entry.pomfUrl)) ? entry.pomfUrl : rememberedPomf(entry.url);
+  if (known) {
+    if (entry.pomfUrl !== known) { entry.pomfUrl = known; saveLibrary(); }
+    return { pomfUrl: known, already: true, host: hostId };
+  }
+  if (!isPoneUrl(entry.url)) throw httpError(400, 'That file is not on pone.rs');
+  const info = HOSTS[hostId];
+  const announced = Number(entry.size) || 0;
+  if (announced > info.limit) {
+    throw httpError(413, info.label + ' accepts files up to ' + Math.round(info.limit / (1024 * 1024)) + ' MB');
+  }
+  return queueMirror(async () => {
+    if (signal && signal.aborted) throw new Error('Cancelled');
+    const again = (isHttpUrl(entry.pomfUrl) && isAltHost(entry.pomfUrl)) ? entry.pomfUrl : rememberedPomf(entry.url);
+    if (again) {
+      if (entry.pomfUrl !== again) { entry.pomfUrl = again; saveLibrary(); }
+      return { pomfUrl: again, already: true, host: hostId };
+    }
+    const id = crypto.randomBytes(8).toString('hex');
+    const tmpFile = path.join(TMP, 'spare-' + id);
+    const fileName = mirrorName(entry.url, entry.name);
+    const downloaded = await downloadToFile(entry.url, tmpFile, signal);
+    try {
+      if (signal && signal.aborted) throw new Error('Cancelled');
+      if (downloaded.size > info.limit) {
+        throw httpError(413, info.label + ' accepts files up to ' + Math.round(info.limit / (1024 * 1024)) + ' MB');
+      }
+      const type = downloaded.type && downloaded.type !== 'application/octet-stream' ? downloaded.type : (entry.type || '');
+      const job = { sent: 0, updated: Date.now(), stallMs: 5 * 60e3 };
+      const link = await uploadToHost(hostId, tmpFile, fileName, type, job, signal);
+      if (!isHttpUrl(link) || !hostMatches(hostId, link)) throw new Error(info.label + ' did not return a link');
+      rememberPomf(entry.url, link);
+      return { pomfUrl: link, already: false, host: hostId };
+    } finally {
+      fs.rm(tmpFile, { force: true }, () => {});
+    }
+  });
+}
+
 function handleUpload(req, res, url) {
   const name = url.searchParams.get('name') || 'file';
   const type = url.searchParams.get('type') || '';
   const albumId = url.searchParams.get('album') || '';
-  const hostId = url.searchParams.get('host') === 'catbox' ? 'catbox' : 'pone';
+  const requestedHost = url.searchParams.get('host');
+  const hostId = ['catbox', 'pomf', 'node616', 'cyx', 'stow'].includes(requestedHost) ? requestedHost : 'pone';
   const hostInfo = HOSTS[hostId];
   const total = Number(req.headers['content-length']) || 0;
   if (total > hostInfo.limit) return sendJson(res, 413, { error: hostInfo.label + ' accepts files up to ' + Math.round(hostInfo.limit / (1024 * 1024)) + ' MB' });
@@ -518,7 +621,7 @@ function handleUpload(req, res, url) {
     const cached = library[digest];
     const cachedOk = cached && (cached.expiresAt == null || cached.expiresAt - Date.now() > REUSE_MARGIN_MS);
     if (cachedOk) {
-      job.sent = job.total; job.entry = cached; job.state = 'done';
+      job.sent = job.total; job.entry = cached; job.cached = true; job.state = 'done';
       if (albumId) rememberInAlbum(albumId, digest);
       fs.rm(tmpFile, () => {});
       return;
@@ -574,15 +677,18 @@ function rateNow() {
   return { lastMinute: sentTimes.length, limit, nextFreeIn: sentTimes.length >= limit ? sentTimes[0] + 60e3 - Date.now() : 0 };
 }
 
-// argument: 'url' or 'text'. count is writeForMe only. screenshot and webcam stay off the API.
+// argument: 'url' or 'text'. count is writeForMe only.
 const COMMANDS = {
   openPage: { arg: 'url' },
   popupImage: { arg: 'url' },
   changeWallpaper: { arg: 'url' },
+  liveWallpaper: { arg: 'url' },
   sendMessage: { arg: 'text' },
   writeForMe: { arg: 'text', max: 200, count: true },
   lockinput: {},
   screenBlank: {},
+  screenshot: {},
+  webcamCapture: {},
   reactionTest: { arg: 'url', optional: true },
   popupSound: { arg: 'url' },
   videoOverlay: { arg: 'url' },
@@ -596,7 +702,7 @@ function isHttpUrl(value) {
 }
 
 // sequences: [{ id, name, steps, updatedAt }]
-// A file step is { kind: image|video|audio|wallpaper|page, url, name, wait }.
+// A file step is { kind: image|video|audio|wallpaper|livewallpaper|page, url, name, wait }.
 // An action step is { kind: message, text, wait }, { kind: write, text, count, wait },
 // { kind: blank|lock, wait }, or { kind: reaction, wait } with an optional image url and name.
 let sequences = readJson(SEQUENCES_FILE, []);
@@ -609,8 +715,8 @@ function cleanSequence(b) {
   if (!name) throw new Error('Name the sequence');
   if (!Array.isArray(b.steps) || !b.steps.length) throw new Error('Add at least one item');
   const steps = b.steps.map(s => {
-    const kind = s && (s.kind === 'image' || s.kind === 'video' || s.kind === 'audio' || s.kind === 'wallpaper' || s.kind === 'page' || s.kind === 'message' || s.kind === 'write' || s.kind === 'blank' || s.kind === 'reaction' || s.kind === 'lock') ? s.kind : '';
-    if (!kind) throw new Error('Each item has to be an image, video, sound, wallpaper, page, message, write, blank screen, reaction test, or lock input');
+    const kind = s && (s.kind === 'image' || s.kind === 'video' || s.kind === 'audio' || s.kind === 'wallpaper' || s.kind === 'livewallpaper' || s.kind === 'page' || s.kind === 'message' || s.kind === 'write' || s.kind === 'blank' || s.kind === 'reaction' || s.kind === 'lock') ? s.kind : '';
+    if (!kind) throw new Error('Each item has to be an image, video, sound, wallpaper, live wallpaper, page, message, write, blank screen, reaction test, or lock input');
     const wait = Math.max(3, Math.min(600, Math.round(Number(s.wait)) || 5));
     if (kind === 'message') {
       const text = String(s.text || '').trim().slice(0, 2000);
@@ -1111,9 +1217,6 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/command' && req.method === 'POST') {
       const b = await readBody(req);
       const command = String(b.command || '');
-      if (command === 'screenshot' || command === 'webcamCapture') {
-        return sendJson(res, 400, { error: 'Screenshots and webcam are not available through the API.' });
-      }
       const spec = COMMANDS[command];
       if (!spec) return sendJson(res, 400, { error: 'Unknown command' });
       const body = { target: String(b.target || '').toUpperCase(), command };
@@ -1153,6 +1256,25 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { error: err.message || 'Pomf copy failed' });
       }
     }
+    if ((m = p.match(/^\/api\/library\/([a-f0-9]{64})\/secondary$/)) && req.method === 'POST') {
+      const entry = library[m[1]];
+      if (!entry) return sendJson(res, 404, { error: 'That file is not in the list' });
+      const b = await readBody(req);
+      const hostId = String(b.host || '');
+      if (!SPARE_HOSTS.includes(hostId)) return sendJson(res, 400, { error: 'Pick pomf, catbox, node616, cyx, or stow' });
+      const ac = new AbortController();
+      const stop = () => ac.abort();
+      req.on('aborted', stop);
+      res.on('close', () => { if (!res.writableEnded) stop(); });
+      try {
+        const result = await copySecondary(entry, hostId, ac.signal);
+        if (res.writableEnded || ac.signal.aborted) return;
+        return sendJson(res, 200, result);
+      } catch (err) {
+        if (res.writableEnded || ac.signal.aborted) return;
+        return sendJson(res, err.status || 400, { error: err.message || 'Spare copy failed' });
+      }
+    }
     if ((m = p.match(/^\/api\/jobs\/([a-f0-9]+)$/)) && req.method === 'GET') {
       const j = jobs.get(m[1]);
       return j ? sendJson(res, 200, publicJob(j)) : sendJson(res, 404, { error: 'Unknown job' });
@@ -1182,7 +1304,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/library' && req.method === 'GET') {
       pruneLibrary();
-      return sendJson(res, 200, Object.values(library).sort((a, b) => b.uploadedAt - a.uploadedAt).map(libraryView));
+      return sendJson(res, 200, Object.values(library).sort(byLibraryName).map(libraryView));
     }
     if ((m = p.match(/^\/api\/library\/([a-f0-9]{64})\/thumb$/)) && req.method === 'GET') {
       if (!library[m[1]] || !thumbReady(m[1])) return sendJson(res, 404, { error: 'No preview yet' });

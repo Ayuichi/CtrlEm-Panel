@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-11-24
+
+### Live wallpaper
+
+The **Live wallpaper** tab sets an animated GIF or a looping MP4 or WebM as the desktop wallpaper, behind the icons. It only runs on Windows, and they need a CtrlEm client that has it. **Add live wallpaper** puts it in a sequence. A `u.pone.rs` file is copied for a person marked Pomf, the same as other files.
+
+### Screenshot and webcam
+
+The **Screenshot** and **Webcam** tabs send those two commands. Both are desktop only, and the other person has to allow them in their client. The panel sends the command and does not show the picture. They are not sequence steps.
+
+Close the panel and start it again, then refresh the page.
+
+## 2026-11-01
+
+### A Pomf person can be sent a spare link
+
+**Pomf** on a person still means they do not get a `u.pone.rs` link. A file that already lives on Pomf, Catbox, 616 Node, stow.im, or CYX Share is sent as that link. It is not copied again. A pone.rs file that already has a spare link on one of those hosts sends the spare link. A pone.rs file with no spare link is still copied to Pomf the first time it is sent.
+
+Close the panel and start it again, then refresh the page.
+
 ## 2026-10-27
 
 ### Play can start at a later step

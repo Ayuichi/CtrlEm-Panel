@@ -12,7 +12,7 @@ const el = (tag, props, ...kids) => {
   return e;
 };
 
-// media: file kind this command accepts. url: a link with no file upload. desktop: Android cannot run it.
+// media: file kind this command accepts. also: a second file kind it accepts. url: a link with no file upload. desktop: Android cannot run it.
 const COMMANDS = [
   { id: 'popupImage', label: 'Image', media: 'image', help: 'Shows a popup image on their screen.' },
   { id: 'videoOverlay', label: 'Video', media: 'video', desktop: true, help: 'Plays a video as a transparent fullscreen overlay. Desktop only.' },
@@ -20,9 +20,12 @@ const COMMANDS = [
   { id: 'sendMessage', label: 'Message', text: 'Message', help: 'Types a message as them.' },
   { id: 'writeForMe', label: 'Write', text: 'Text', count: true, max: 200, help: 'Types this into the active window, up to 200 characters. Count repeats it from 1 to 5 times.' },
   { id: 'changeWallpaper', label: 'Wallpaper', media: 'image', desktop: true, help: 'Changes the desktop wallpaper.' },
+  { id: 'liveWallpaper', label: 'Live wallpaper', media: 'video', also: 'image', desktop: true, help: 'Sets an animated GIF or a looping MP4 or WebM as the desktop wallpaper, behind the icons. Windows only.' },
   { id: 'openPage', label: 'Open page', url: true, help: 'Opens a URL in their browser.' },
   { id: 'lockinput', label: 'Lock input', desktop: true, help: 'Locks the keyboard and mouse. Desktop only.' },
   { id: 'screenBlank', label: 'Blank screen', desktop: true, help: 'Blanks the monitor. Desktop only, and at most once every 30 seconds per person.' },
+  { id: 'screenshot', label: 'Screenshot', desktop: true, unlisted: true, help: 'Takes a screenshot of their screen. Desktop only. The picture shows up under Results on the CtrlEm site, not here. The panel cannot tell whether they allow it.' },
+  { id: 'webcamCapture', label: 'Webcam', desktop: true, unlisted: true, help: 'Captures an image from their webcam. Desktop only. The picture shows up under Results on the CtrlEm site, not here. The panel cannot tell whether they allow it.' },
   { id: 'reactionTest', label: 'Reaction test', media: 'image', optional: true, help: 'Runs a reaction test. An image here is the reward if they pass. If they miss, their input locks. Leave the image empty and only the test runs. They have to allow it. CtrlEm sets the timer.' },
 ];
 
@@ -106,7 +109,19 @@ function isPomfHost(value) {
   const host = linkHost(value);
   return host === 'pomf.lain.la' || host === 'pomf2.lain.la';
 }
-// Only u.pone.rs is copied. A link saved from somewhere else is sent unchanged.
+// Same hosts as server.js isAltHost. A file on one of these is already sendable
+// to someone who cannot open u.pone.rs.
+function isAltHost(value) {
+  const host = linkHost(value);
+  if (!host) return false;
+  if (host === 'pomf.lain.la' || host === 'pomf2.lain.la') return true;
+  if (host === 'files.catbox.moe' || host.endsWith('.catbox.moe')) return true;
+  if (host === '616169.xyz' || host.endsWith('.616169.xyz')) return true;
+  if (host === 'share.cyx.su' || host.endsWith('.cyx.su')) return true;
+  if (host === 'stow.im' || host.endsWith('.stow.im')) return true;
+  return false;
+}
+// Only u.pone.rs needs a spare link. A file already on another host is sent as it is.
 function needsPomfMirror(url) {
   return linkHost(url) === 'u.pone.rs';
 }
@@ -117,9 +132,13 @@ function pomfPermanent(err) {
 }
 const POMF_RETRY_MS = 20000;
 function knownPomf(url) {
-  if (isPomfHost(url)) return url;
-  const entry = state.library.find(item => item && item.url === url && isPomfHost(item.pomfUrl));
+  if (isAltHost(url)) return url;
+  const entry = state.library.find(item => item && item.url === url && isAltHost(item.pomfUrl));
   return entry ? safeHttp(entry.pomfUrl) : '';
+}
+function spareNote(sent, original) {
+  if (!sent || sent === original || !isAltHost(sent)) return '';
+  return ' via spare link';
 }
 async function mirrorUrl(url, name, signal) {
   const known = knownPomf(url);
@@ -127,11 +146,25 @@ async function mirrorUrl(url, name, signal) {
   if (!needsPomfMirror(url)) return '';
   const res = await api('/api/mirror', { method: 'POST', body: { url, name: name || '' }, signal });
   const link = res && safeHttp(res.pomfUrl);
-  if (!isPomfHost(link)) throw new Error('Pomf did not return a link');
+  if (!isAltHost(link)) throw new Error('Pomf did not return a link');
   for (const entry of state.library) if (entry && entry.url === url) entry.pomfUrl = link;
   return link;
 }
 
+function cmdTakes(cmd, kind) {
+  return !!cmd && !!kind && (cmd.media === kind || cmd.also === kind);
+}
+// The file kind of a link for this command. Live wallpaper takes a GIF or a video, so the link decides.
+function linkKind(url, cmd) {
+  if (!cmd || !cmd.media) return '';
+  if (!cmd.also) return cmd.media;
+  const entry = libraryEntryForUrl(url);
+  if (entry && cmdTakes(cmd, entry.kind)) return entry.kind;
+  let path = '';
+  try { path = new URL(url).pathname; } catch { path = ''; }
+  const guess = kindOfFile({ name: path });
+  return cmdTakes(cmd, guess) ? guess : cmd.media;
+}
 function kindOfFile(file) {
   const type = file.type || '';
   const name = file.name || '';
@@ -458,6 +491,8 @@ function blankWaitLeft(code) {
 function deviceAllows(device, cmd) {
   if (cmd.desktop && device.clientType === 'ANDROID') return false;
   if (device.commands == null) return true;
+  // CtrlEm's enabled-commands list leaves these out even when they are allowed, so it cannot say no.
+  if (cmd.unlisted) return true;
   return device.commands.includes(cmd.id);
 }
 function targetAllows(code, cmd) {
@@ -529,10 +564,10 @@ function showForm() {
   text.maxLength = cmd.max || 2000;
   if (cmd.max && text.value.length > cmd.max) text.value = text.value.slice(0, cmd.max);
   $('#argTextLabel').textContent = cmd.text || 'Text';
-  $('#argUrlLabel').textContent = cmd.id === 'reactionTest' ? 'Reward image' : cmd.url ? 'Page URL' : cmd.media === 'video' ? 'Video URL' : cmd.media === 'audio' ? 'Audio URL' : 'Image URL';
+  $('#argUrlLabel').textContent = cmd.id === 'reactionTest' ? 'Reward image' : cmd.url ? 'Page URL' : cmd.id === 'liveWallpaper' ? 'GIF or video URL' : cmd.media === 'video' ? 'Video URL' : cmd.media === 'audio' ? 'Audio URL' : 'Image URL';
   $('#argUrl').placeholder = cmd.id === 'reactionTest' ? 'https://… optional. Shown if they pass' : media ? 'https://… or drop / pick a file' : 'https://…';
-  $('#filePick').accept = cmd.media === 'image' ? 'image/*' : cmd.media === 'video' ? 'video/*' : cmd.media === 'audio' ? 'audio/*' : '';
-  if (media && safeHttp($('#argUrl').value)) showPreview($('#argUrl').value, cmd.media);
+  $('#filePick').accept = cmd.id === 'liveWallpaper' ? 'image/gif,video/mp4,video/webm' : cmd.media === 'image' ? 'image/*' : cmd.media === 'video' ? 'video/*' : cmd.media === 'audio' ? 'audio/*' : '';
+  if (media && safeHttp($('#argUrl').value)) showPreview($('#argUrl').value, linkKind($('#argUrl').value, cmd));
   else if (!media) $('#preview').replaceChildren();
   updateSendButton();
   updateSeqAddButton();
@@ -643,15 +678,18 @@ async function onSend(e) {
   const marked = ready.filter(isPomf);
   try {
     if (fileLink && marked.length && needsPomfMirror(fileLink)) {
-      logLine('Copying a file to Pomf for ' + marked.map(labelOf).join(', ') + '.', '');
-      try { pomfLink = await mirrorUrl(fileLink); }
-      catch (err) {
-        logLine('Pomf copy failed: ' + explain(err), 'bad');
-        if (!pomfPermanent(err) && !isAbort(err)) {
-          logLine('Retrying the Pomf copy in 20s.', '');
-          await sleep(POMF_RETRY_MS);
-          try { pomfLink = await mirrorUrl(fileLink); }
-          catch (err2) { logLine('Pomf copy failed again: ' + explain(err2), 'bad'); }
+      pomfLink = knownPomf(fileLink);
+      if (!pomfLink) {
+        logLine('Copying a file to Pomf for ' + marked.map(labelOf).join(', ') + '.', '');
+        try { pomfLink = await mirrorUrl(fileLink); }
+        catch (err) {
+          logLine('Pomf copy failed: ' + explain(err), 'bad');
+          if (!pomfPermanent(err) && !isAbort(err)) {
+            logLine('Retrying the Pomf copy in 20s.', '');
+            await sleep(POMF_RETRY_MS);
+            try { pomfLink = await mirrorUrl(fileLink); }
+            catch (err2) { logLine('Pomf copy failed again: ' + explain(err2), 'bad'); }
+          }
         }
       }
     }
@@ -686,7 +724,7 @@ async function onSend(e) {
         state.lastSent.set(code, Date.now());
         if (cmd.id === 'screenBlank') state.blankAt.set(code, Date.now());
         const id = res && res.commandId ? ' · ' + res.commandId : '';
-        const via = sentUrl && isPomfHost(sentUrl) && sentUrl !== argument ? ' via Pomf' : '';
+        const via = spareNote(sentUrl, argument);
         if (res && res.success === false) logLine(labelOf(code) + ': ' + cmd.label + ' was refused' + via + id + '.', 'bad');
         else logLine(labelOf(code) + ': ' + cmd.label + ' sent' + via + id + '.', 'ok');
       } catch (err) {
@@ -798,7 +836,7 @@ async function uploadOne(item) {
     const entry = await pollJob(await postFile(item.file, row, item.albumId, item.host), row);
     const album = state.albums.find(a => a.id === item.albumId);
     setUploadRow(row, album ? 'Saved in ' + album.name : 'Saved', 1);
-    if (state.cmd.media === item.kind) {
+    if (cmdTakes(state.cmd, item.kind)) {
       $('#argUrl').value = entry.url;
       showPreview(entry.url, item.kind);
     }
@@ -844,8 +882,11 @@ async function loadLibrary() {
   dropStaleThumbs();
   renderLibrary();
 }
-function sortAlbums(list) {
+function sortByName(list) {
   return list.slice().sort((a, b) => String(a && a.name || '').localeCompare(String(b && b.name || ''), undefined, { sensitivity: 'base', numeric: true }));
+}
+function sortAlbums(list) {
+  return sortByName(list);
 }
 async function loadAlbums(opts = {}) {
   let loaded = null;
@@ -885,10 +926,12 @@ function visibleFiles() {
   const album = state.albums.find(a => a.id === state.albumView);
   let items = state.library;
   if (album) {
-    const order = new Map((album.hashes || []).map((hash, i) => [hash, i]));
-    items = items.filter(e => order.has(e.hash)).sort((a, b) => order.get(a.hash) - order.get(b.hash));
+    const have = new Set(album.hashes || []);
+    items = items.filter(e => have.has(e.hash));
   }
-  return items.filter(e => !filter || e.kind === filter);
+  if (filter) items = items.filter(e => e.kind === filter);
+  // The stored name is the file name, or the rename when one was saved.
+  return sortByName(items);
 }
 // The grid builds the first LIB_PAGE tiles. Show more adds the next batch to the tiles
 // already there. A rename or a removal changes only that tile. Building every tile again
@@ -1385,18 +1428,6 @@ function renameField(entry) {
   });
   return input;
 }
-function paintLibraryName(entry) {
-  const tile = document.querySelector('.lib-item[data-hash="' + entry.hash + '"]');
-  if (!tile) return;
-  tile.title = entry.name || '';
-  const name = tile.querySelector('.cap-name');
-  const btn = tile.querySelector('button.cap');
-  if (name) name.textContent = entry.name || '';
-  if (btn) {
-    btn.title = entry.name || '';
-    btn.setAttribute('aria-label', 'Rename ' + (entry.name || 'file'));
-  }
-}
 async function finishRename(entry, raw, before) {
   if (!entry || renameFlight.has(entry.hash)) return;
   const name = cleanEntryName(raw);
@@ -1421,14 +1452,13 @@ async function finishRename(entry, raw, before) {
   } finally {
     renameFlight.delete(entry.hash);
   }
-  if (naming && naming.hash !== entry.hash) { paintLibraryName(entry); return; }
   if (failed && naming && naming.hash === entry.hash) {
     naming.value = String(raw || '');
     closeRenameTile(entry);
     return;
   }
   if (naming && naming.hash === entry.hash) naming = null;
-  closeRenameTile(entry);
+  renderLibrary();
 }
 async function createAlbum() {
   const name = $('#albumName').value.trim();
@@ -1484,7 +1514,7 @@ async function removeFromAlbum(albumId, hash) {
 }
 function useLibrary(entry) {
   if (!entry || !entry.url) return;
-  if (state.cmd.media !== entry.kind) {
+  if (!cmdTakes(state.cmd, entry.kind)) {
     const next = COMMANDS.find(c => c.media === entry.kind);
     if (next) state.cmd = next;
   }
@@ -1555,6 +1585,7 @@ function commandForKind(kind) {
     : kind === 'video' ? 'videoOverlay'
     : kind === 'audio' ? 'popupSound'
     : kind === 'wallpaper' ? 'changeWallpaper'
+    : kind === 'livewallpaper' ? 'liveWallpaper'
     : kind === 'page' ? 'openPage'
     : kind === 'message' ? 'sendMessage'
     : kind === 'write' ? 'writeForMe'
@@ -1566,6 +1597,7 @@ function commandForKind(kind) {
 }
 function stepLabel(kind) {
   if (kind === 'audio') return 'sound';
+  if (kind === 'livewallpaper') return 'live wallpaper';
   return kind || '';
 }
 function stepCaption(step) {
@@ -1615,6 +1647,7 @@ function stepMark(step) {
   if (step.kind === 'message') return 'Aa';
   if (step.kind === 'write') return 'Wr';
   if (step.kind === 'wallpaper') return 'Wp';
+  if (step.kind === 'livewallpaper') return 'Lw';
   if (step.kind === 'page') return 'Pg';
   if (step.kind === 'blank') return '□';
   if (step.kind === 'reaction') return 'Rt';
@@ -1700,7 +1733,7 @@ function renderSeqPick() {
   if (!sel) return;
   const current = state.sequence.id;
   sel.replaceChildren(el('option', { value: '' }, 'Saved sequences'));
-  for (const s of state.sequences) sel.append(el('option', { value: s.id }, s.name + ' (' + s.steps.length + ')'));
+  for (const s of sortByName(state.sequences)) sel.append(el('option', { value: s.id }, s.name + ' (' + s.steps.length + ')'));
   sel.value = current && state.sequences.some(s => s.id === current) ? current : '';
 }
 function renderSequence() {
@@ -1712,7 +1745,7 @@ function renderSequence() {
   const scroll = list.scrollTop;
   forgetSeqStills(list);
   list.replaceChildren();
-  if (!state.sequence.steps.length) list.append(el('li', { class: 'empty' }, 'Nothing here yet. Add a link, a message, a write, a page, a wallpaper, a blank, a reaction test, or a lock, or use + on an uploaded file.'));
+  if (!state.sequence.steps.length) list.append(el('li', { class: 'empty' }, 'Nothing here yet. Add a link, a message, a write, a page, a wallpaper, a live wallpaper, a blank, a reaction test, or a lock, or use + on an uploaded file.'));
   state.sequence.steps.forEach((step, i) => {
     const wait = el('input', { type: 'number', min: '3', max: '600', value: String(step.wait) });
     wait.addEventListener('change', () => {
@@ -1787,7 +1820,7 @@ function insertStep(step, quiet) {
 function addStep(step) {
   const url = safeHttp(step.url);
   if (!url) { setSeqStatus('That link needs to start with http:// or https://.', true); return; }
-  if (step.kind !== 'image' && step.kind !== 'video' && step.kind !== 'audio' && step.kind !== 'wallpaper' && step.kind !== 'page') return;
+  if (step.kind !== 'image' && step.kind !== 'video' && step.kind !== 'audio' && step.kind !== 'wallpaper' && step.kind !== 'livewallpaper' && step.kind !== 'page') return;
   insertStep({
     kind: step.kind,
     url,
@@ -1801,6 +1834,7 @@ function seqAddSpec() {
   if (cmd.id === 'videoOverlay') return { label: 'Add video', title: 'Desktop only. Plays this video.', run: () => addStep({ kind: 'video', url: $('#argUrl').value.trim() }) };
   if (cmd.id === 'popupSound') return { label: 'Add sound', title: 'Plays this sound.', run: () => addStep({ kind: 'audio', url: $('#argUrl').value.trim() }) };
   if (cmd.id === 'changeWallpaper') return { label: 'Add wallpaper', title: 'Desktop only. Changes the wallpaper to this image.', run: () => addStep({ kind: 'wallpaper', url: $('#argUrl').value.trim() }) };
+  if (cmd.id === 'liveWallpaper') return { label: 'Add live wallpaper', title: 'Windows only. Sets this GIF or video as a moving wallpaper.', run: () => addStep({ kind: 'livewallpaper', url: $('#argUrl').value.trim() }) };
   return null;
 }
 function updateSeqAddButton() {
@@ -2118,6 +2152,8 @@ async function playSequence() {
         const step = steps[i];
         if (!step.url || step.kind === 'page' || !needsPomfMirror(step.url) || seen.has(step.url)) continue;
         seen.add(step.url);
+        const known = knownPomf(step.url);
+        if (known) { mirrors.set(step.url, known); continue; }
         pending.push(step);
       }
       const failed = [];
@@ -2228,7 +2264,7 @@ async function playSequence() {
           state.lastSent.set(code, Date.now());
           if (sendCmd.id === 'screenBlank') state.blankAt.set(code, Date.now());
           const mark = res && res.commandId ? ' · ' + res.commandId : '';
-          const via = isPomfHost(argument) && argument !== step.url ? ' via Pomf' : '';
+          const via = spareNote(argument, step.url);
           if (res && res.success === false) logLine(labelOf(code) + ': ' + sendCmd.label + ' ' + (i + 1) + '/' + steps.length + ' was refused' + via + mark + '.', 'bad');
           else logLine(labelOf(code) + ': ' + sendCmd.label + ' ' + (i + 1) + '/' + steps.length + ' sent' + via + mark + '.', 'ok');
         } catch (err) {
@@ -2393,7 +2429,7 @@ function bind() {
   $('#argDevice').addEventListener('change', () => { renderCmdTabs(); renderDetails(); });
   $('#argUrl').addEventListener('input', () => {
     if (!state.cmd.media) return;
-    if (safeHttp($('#argUrl').value)) showPreview($('#argUrl').value, state.cmd.media);
+    if (safeHttp($('#argUrl').value)) showPreview($('#argUrl').value, linkKind($('#argUrl').value, state.cmd));
     else $('#preview').replaceChildren();
   });
   $('#filePick').addEventListener('change', () => {
@@ -2437,7 +2473,7 @@ function bind() {
   $('#seqAddBlank').addEventListener('click', () => addPlainStep('blank'));
   $('#seqAddReaction').addEventListener('click', addReactionStep);
   $('#seqAddLock').addEventListener('click', () => addPlainStep('lock'));
-  $('#saveLink').addEventListener('click', () => saveLink($('#argUrl').value, '', state.cmd.media));
+  $('#saveLink').addEventListener('click', () => saveLink($('#argUrl').value, '', linkKind($('#argUrl').value, state.cmd)));
   $('#uploadHost').addEventListener('change', async () => {
     const uploadHost = $('#uploadHost').value === 'catbox' ? 'catbox' : 'pone';
     state.config.uploadHost = uploadHost;
