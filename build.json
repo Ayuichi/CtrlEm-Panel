@@ -1,5 +1,5 @@
 {
-  "version": 9,
+  "version": 10,
   "files": [
     ".gitignore",
     "CHANGELOG.md",
@@ -15,15 +15,15 @@
   ],
   "hashes": {
     ".gitignore": "3789e7df72cf44be8cdff9f7862f83036a04896fa257cfaebd902712af05ac6c",
-    "CHANGELOG.md": "6e47a0155da32bdd50ab8a429175fbfdc6ec7733ecdb788e81d9691a27759913",
-    "README.md": "6ba30609fddbb67a1fda3edf5c9b404f00195b644c7653c4279a52d01d143bda",
+    "CHANGELOG.md": "30e0ac0159ab52dd8b20be39d083bd7c3073c08b8a56cdca6ff9751347ed5400",
+    "README.md": "b663ee463f429edaba969840b16bbc3769a745f1439ec0e20e855cbcb6a2292b",
     "Start Panel.bat": "b77bf0c86230f83b223654a99c88c0651d10b860deacb9ab8d80320221003a43",
     "server.js": "fbfb097d32e4081152256fe1d4914150671fb6045413ea3ea248e71ba9db8009",
-    "public/app.js": "1782ea37485cc8efd3f33b11de0a0cb66e0db410ad625ca22abfb1b59cf32317",
-    "public/index.html": "fe35a126ee699115d9690cd6275aa8ed9efbad75e1a700cc5dcfb2de37f0a2b2",
+    "public/app.js": "d1a2da4df24b9867ad547108eec6dc40e5b843c63447e6127eb46ea827e02cd7",
+    "public/index.html": "17ffdfad1d3c6890bad9e8bfbcda5a6d4481b3720a04cf842e066f5da16ec4e8",
     "public/style.css": "f3199224a08088b4b3f2f1b5da60d2b644535b932587139bb0a928d138c5604c",
     "public/theme-leaves.svg": "dde5d142d43b03ed1810119bb2ac0bf281c94f8090bf69050a50ff2148e3f907",
     "public/theme-sparkle.svg": "9e81ba60a1a3fd027d2ad958a695a18de148b072e4e8a086d176e81fa017e41e"
   },
-  "signature": "cVL3KMuk3NGa0L0NOdU9VgC3ISUaZ1Us+1ZV1Gs7vAA4/1LKQrVuJyj1Y16MTRf/d+NMYXgMwdFHzmbHxySMCQ=="
+  "signature": "R4C7XKVZmKZJ+p0z3F6ALpJyj2aDDzkOpl2g33YKiW7DW20aydLCDFdkuSjppF04onTgfpJ3TET1byBGERJDCg=="
 }

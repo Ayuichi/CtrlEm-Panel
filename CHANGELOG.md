@@ -2,6 +2,14 @@
 
 ## 2026-11-24
 
+### Video, wallpaper, and blank screen on Android
+
+The panel used to treat these as desktop only and greyed them out for an Android device. They now follow what the person's Android device allows, the same as on the CtrlEm site. With Device on Any, the command goes to their desktop when one allows it, and otherwise to the Android device.
+
+**Screenshot** and **Webcam** can also be sent to an Android device. The panel still cannot tell beforehand whether the person allows them.
+
+Refresh the page. The panel does not need to be started again.
+
 ### Live wallpaper
 
 The **Live wallpaper** tab sets an animated GIF or a looping MP4 or WebM as the desktop wallpaper, behind the icons. It only runs on Windows, and they need a CtrlEm client that has it. **Add live wallpaper** puts it in a sequence. A `u.pone.rs` file is copied for a person marked Pomf, the same as other files.

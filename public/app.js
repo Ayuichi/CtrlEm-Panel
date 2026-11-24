@@ -12,20 +12,20 @@ const el = (tag, props, ...kids) => {
   return e;
 };
 
-// media: file kind this command accepts. also: a second file kind it accepts. url: a link with no file upload. desktop: Android cannot run it.
+// media: file kind this command accepts. also: a second file kind it accepts. url: a link with no file upload. desktop: an Android device gets it only when its own list names it.
 const COMMANDS = [
   { id: 'popupImage', label: 'Image', media: 'image', help: 'Shows a popup image on their screen.' },
-  { id: 'videoOverlay', label: 'Video', media: 'video', desktop: true, help: 'Plays a video as a transparent fullscreen overlay. Desktop only.' },
+  { id: 'videoOverlay', label: 'Video', media: 'video', desktop: true, help: 'Plays a video as a fullscreen overlay. Runs on a desktop, and on an Android device that allows it.' },
   { id: 'popupSound', label: 'Sound', media: 'audio', help: 'Plays an audio file from a URL on their device.' },
   { id: 'sendMessage', label: 'Message', text: 'Message', help: 'Types a message as them.' },
   { id: 'writeForMe', label: 'Write', text: 'Text', count: true, max: 200, help: 'Types this into the active window, up to 200 characters. Count repeats it from 1 to 5 times.' },
-  { id: 'changeWallpaper', label: 'Wallpaper', media: 'image', desktop: true, help: 'Changes the desktop wallpaper.' },
+  { id: 'changeWallpaper', label: 'Wallpaper', media: 'image', desktop: true, help: 'Changes the wallpaper. Runs on a desktop, and on an Android device that allows it.' },
   { id: 'liveWallpaper', label: 'Live wallpaper', media: 'video', also: 'image', desktop: true, help: 'Sets an animated GIF or a looping MP4 or WebM as the desktop wallpaper, behind the icons. Windows only.' },
   { id: 'openPage', label: 'Open page', url: true, help: 'Opens a URL in their browser.' },
   { id: 'lockinput', label: 'Lock input', desktop: true, help: 'Locks the keyboard and mouse. Desktop only.' },
-  { id: 'screenBlank', label: 'Blank screen', desktop: true, help: 'Blanks the monitor. Desktop only, and at most once every 30 seconds per person.' },
-  { id: 'screenshot', label: 'Screenshot', desktop: true, unlisted: true, help: 'Takes a screenshot of their screen. Desktop only. The picture shows up under Results on the CtrlEm site, not here. The panel cannot tell whether they allow it.' },
-  { id: 'webcamCapture', label: 'Webcam', desktop: true, unlisted: true, help: 'Captures an image from their webcam. Desktop only. The picture shows up under Results on the CtrlEm site, not here. The panel cannot tell whether they allow it.' },
+  { id: 'screenBlank', label: 'Blank screen', desktop: true, help: 'Blanks the screen, at most once every 30 seconds per person. Runs on a desktop, and on an Android device that allows it.' },
+  { id: 'screenshot', label: 'Screenshot', desktop: true, unlisted: true, help: 'Takes a screenshot of their screen, on a desktop or an Android device. The picture shows up under Results on the CtrlEm site, not here. The panel cannot tell whether they allow it.' },
+  { id: 'webcamCapture', label: 'Webcam', desktop: true, unlisted: true, help: 'Captures an image from their camera, on a desktop or an Android device. The picture shows up under Results on the CtrlEm site, not here. The panel cannot tell whether they allow it.' },
   { id: 'reactionTest', label: 'Reaction test', media: 'image', optional: true, help: 'Runs a reaction test. An image here is the reward if they pass. If they miss, their input locks. Leave the image empty and only the test runs. They have to allow it. CtrlEm sets the timer.' },
 ];
 
@@ -489,10 +489,11 @@ function blankWaitLeft(code) {
   return 30000 - (Date.now() - (state.blankAt.get(code) || 0));
 }
 function deviceAllows(device, cmd) {
-  if (cmd.desktop && device.clientType === 'ANDROID') return false;
-  if (device.commands == null) return true;
   // CtrlEm's enabled-commands list leaves these out even when they are allowed, so it cannot say no.
   if (cmd.unlisted) return true;
+  // A command marked desktop still goes to an Android device whose own list names it.
+  if (cmd.desktop && device.clientType === 'ANDROID') return Array.isArray(device.commands) && device.commands.includes(cmd.id);
+  if (device.commands == null) return true;
   return device.commands.includes(cmd.id);
 }
 function targetAllows(code, cmd) {
@@ -502,21 +503,33 @@ function targetAllows(code, cmd) {
   if (u.allowApi === false) return { ok: false, reason: 'Script access is off' };
   if (u.online === false) return { ok: false, reason: 'Offline' };
   const picked = selectedDevice();
-  if (cmd.desktop && picked === 'ANDROID') return { ok: false, reason: 'Desktop only' };
   const devices = info.devices || [];
   if (!devices.length) return { ok: false, reason: info.enabledError ? 'Could not read enabled commands' : 'No device online' };
   let relevant = devices;
   if (picked) relevant = devices.filter(d => d.clientType === picked);
-  else if (cmd.desktop) relevant = devices.filter(d => d.clientType !== 'ANDROID');
   if (!relevant.length) return { ok: false, reason: picked === 'ANDROID' ? 'No Android device' : 'No desktop online' };
-  if (!relevant.some(d => deviceAllows(d, cmd))) return { ok: false, reason: 'Command is turned off' };
+  if (!relevant.some(d => deviceAllows(d, cmd))) {
+    if (cmd.desktop && relevant.every(d => d.clientType === 'ANDROID')) return { ok: false, reason: picked === 'ANDROID' ? 'Not on their Android list' : 'No desktop online' };
+    return { ok: false, reason: 'Command is turned off' };
+  }
   return { ok: true };
 }
+// Device Any: a desktop command goes to the desktop when one allows it, otherwise to an Android device that lists it.
+function deviceFor(code, cmd) {
+  const picked = selectedDevice();
+  if (picked) return picked;
+  if (!cmd.desktop) return '';
+  const info = state.info.get(code);
+  const devices = (info && info.devices) || [];
+  if (devices.some(d => d.clientType !== 'ANDROID' && deviceAllows(d, cmd))) return 'DESKTOP';
+  if (devices.some(d => d.clientType === 'ANDROID' && deviceAllows(d, cmd))) return 'ANDROID';
+  return 'DESKTOP';
+}
 function tabOff(cmd) {
-  if (cmd.desktop && selectedDevice() === 'ANDROID') return true;
-  if (!state.focus) return false;
+  const android = cmd.desktop && selectedDevice() === 'ANDROID';
+  if (!state.focus) return android;
   const info = state.info.get(state.focus);
-  if (!info || !info.user) return false;
+  if (!info || !info.user) return android;
   return !targetAllows(state.focus, cmd).ok;
 }
 
@@ -525,11 +538,10 @@ function renderCmdTabs() {
   for (const cmd of COMMANDS) {
     const off = tabOff(cmd);
     let title = cmd.help;
-    if (off && cmd.desktop && selectedDevice() === 'ANDROID') title = 'Desktop only';
-    else if (off && state.focus) {
+    if (off && state.focus && state.info.get(state.focus) && state.info.get(state.focus).user) {
       const check = targetAllows(state.focus, cmd);
       if (!check.ok) title = check.reason;
-    }
+    } else if (off) title = 'Desktop only';
     const cls = [cmd === state.cmd ? 'active' : '', off ? 'off' : ''].filter(Boolean).join(' ');
     box.append(el('button', {
       type: 'button',
@@ -715,10 +727,8 @@ async function onSend(e) {
       const body = { target: code, command: cmd.id };
       if (sentUrl) body.argument = sentUrl;
       if (cmd.count) body.count = Math.max(1, Math.min(5, Math.round(Number($('#argCount').value)) || 1));
-      const picked = selectedDevice();
-      // Desktop-only commands go to the desktop when Device is Any. Android cannot run them.
-      if (picked) body.targetDevice = picked;
-      else if (cmd.desktop) body.targetDevice = 'DESKTOP';
+      const device = deviceFor(code, cmd);
+      if (device) body.targetDevice = device;
       try {
         const res = await postCommand(body);
         state.lastSent.set(code, Date.now());
@@ -1831,9 +1841,9 @@ function addStep(step) {
 function seqAddSpec() {
   const cmd = state.cmd;
   if (cmd.id === 'popupImage') return { label: 'Add image', title: 'Shows this image.', run: () => addStep({ kind: 'image', url: $('#argUrl').value.trim() }) };
-  if (cmd.id === 'videoOverlay') return { label: 'Add video', title: 'Desktop only. Plays this video.', run: () => addStep({ kind: 'video', url: $('#argUrl').value.trim() }) };
+  if (cmd.id === 'videoOverlay') return { label: 'Add video', title: 'Plays this video.', run: () => addStep({ kind: 'video', url: $('#argUrl').value.trim() }) };
   if (cmd.id === 'popupSound') return { label: 'Add sound', title: 'Plays this sound.', run: () => addStep({ kind: 'audio', url: $('#argUrl').value.trim() }) };
-  if (cmd.id === 'changeWallpaper') return { label: 'Add wallpaper', title: 'Desktop only. Changes the wallpaper to this image.', run: () => addStep({ kind: 'wallpaper', url: $('#argUrl').value.trim() }) };
+  if (cmd.id === 'changeWallpaper') return { label: 'Add wallpaper', title: 'Changes the wallpaper to this image.', run: () => addStep({ kind: 'wallpaper', url: $('#argUrl').value.trim() }) };
   if (cmd.id === 'liveWallpaper') return { label: 'Add live wallpaper', title: 'Windows only. Sets this GIF or video as a moving wallpaper.', run: () => addStep({ kind: 'livewallpaper', url: $('#argUrl').value.trim() }) };
   return null;
 }
@@ -2255,9 +2265,8 @@ async function playSequence() {
         const body = { target: code, command: sendCmd.id };
         if (argument && (step.kind === 'message' || step.kind === 'write' || step.url)) body.argument = argument;
         if (sendCmd.count) body.count = Math.max(1, Math.min(5, Math.round(Number(step.count)) || 1));
-        const picked = selectedDevice();
-        if (picked) body.targetDevice = picked;
-        else if (sendCmd.desktop) body.targetDevice = 'DESKTOP';
+        const device = deviceFor(code, sendCmd);
+        if (device) body.targetDevice = device;
         try {
           const res = await postCommand(body);
           if (state.seqStop) break;
