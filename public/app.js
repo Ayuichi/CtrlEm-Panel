@@ -2364,6 +2364,118 @@ function bindTheme() {
   if (pick) pick.addEventListener('change', () => applyTheme(pick.value, true));
 }
 
+// ---------- import links ----------
+
+// Reads pasted text. A line is "name | link" or holds one or more links split by spaces.
+function parseImportLines(text) {
+  const out = [];
+  const bad = [];
+  for (const rawLine of String(text || '').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const bar = line.indexOf('|');
+    if (bar > 0) {
+      const url = safeHttp(line.slice(bar + 1).trim());
+      if (url) out.push({ url, name: line.slice(0, bar).trim().slice(0, 80), line });
+      else bad.push({ line, why: 'not a link' });
+      continue;
+    }
+    const found = line.split(/\s+/).map(t => t.replace(/^[<"']+|[>"',;]+$/g, '')).map(safeHttp).filter(Boolean);
+    if (!found.length) { bad.push({ line, why: 'not a link' }); continue; }
+    for (const url of found) out.push({ url, name: '', line });
+  }
+  return { links: out, bad };
+}
+function importKind(url, unknown) {
+  let path = '';
+  try { path = new URL(url).pathname; } catch { path = ''; }
+  const kind = kindOfFile({ name: path });
+  return kind === 'other' ? unknown : kind;
+}
+function setImportState(text, bad) {
+  const box = $('#importState');
+  box.textContent = text;
+  box.classList.toggle('bad', !!bad);
+}
+function openImport() {
+  const dlg = $('#importDlg');
+  const pick = $('#importAlbum');
+  pick.replaceChildren(el('option', { value: '' }, 'Choose an album'));
+  for (const album of state.albums) pick.append(el('option', { value: album.id }, album.name));
+  pick.value = chosenAlbumId();
+  setImportState('');
+  setHidden($('#importSkipped'), true);
+  if (!dlg.open) dlg.showModal();
+}
+let importing = false;
+async function runImport(ev) {
+  ev.preventDefault();
+  if (importing) return;
+  const album = $('#importAlbum').value;
+  if (!album) { setImportState('Choose an album first.', true); return; }
+  const unknown = $('#importUnknown').value;
+  const { links, bad } = parseImportLines($('#importText').value);
+  const skipped = bad.slice();
+  const seen = new Set();
+  const todo = [];
+  for (const item of links) {
+    if (seen.has(item.url)) continue;
+    seen.add(item.url);
+    const kind = importKind(item.url, unknown);
+    if (!kind) { skipped.push({ line: item.line, why: 'no file ending' }); continue; }
+    todo.push(Object.assign({ kind }, item));
+  }
+  if (!todo.length) {
+    setImportState(skipped.length ? 'No links to import.' : 'Paste some links first.', true);
+    showSkipped(skipped);
+    return;
+  }
+  importing = true;
+  $('#importGo').disabled = true;
+  const known = new Set(state.library.map(e => e && e.url));
+  let added = 0;
+  let already = 0;
+  try {
+    for (let i = 0; i < todo.length; i++) {
+      const item = todo[i];
+      setImportState('Saving ' + (i + 1) + ' of ' + todo.length + '…');
+      try {
+        await api('/api/library/link', { method: 'POST', body: { url: item.url, name: item.name, kind: item.kind, album } });
+        if (known.has(item.url)) already++; else { added++; known.add(item.url); }
+      } catch (err) {
+        skipped.push({ line: item.line, why: explain(err) });
+      }
+    }
+  } finally {
+    importing = false;
+    $('#importGo').disabled = false;
+  }
+  const albumName = (state.albums.find(a => a.id === album) || {}).name || 'the album';
+  const parts = [added + ' added'];
+  if (already) parts.push(already + ' already in the library, put in the album');
+  if (skipped.length) parts.push(skipped.length + ' skipped');
+  setImportState(albumName + ': ' + parts.join(', ') + '.', !added && !already);
+  showSkipped(skipped);
+  logLine('Import links into ' + albumName + ': ' + parts.join(', ') + '.');
+  await refreshFiles();
+}
+function showSkipped(list) {
+  const box = $('#importSkipped');
+  box.textContent = list.map(s => s.why + ': ' + s.line).join('\n');
+  setHidden(box, !list.length);
+}
+async function readImportFile() {
+  const input = $('#importFile');
+  const file = input.files && input.files[0];
+  input.value = '';
+  if (!file) return;
+  if (file.size > 5 * 1024 * 1024) { setImportState('That text file is over 5 MB.', true); return; }
+  const text = await file.text();
+  const box = $('#importText');
+  box.value = box.value.trim() ? box.value.replace(/\s*$/, '\n') + text : text;
+  setImportState('Loaded ' + file.name + '.');
+}
+
 // ---------- settings and wiring ----------
 
 async function openSettings() {
@@ -2482,6 +2594,10 @@ function bind() {
   $('#seqAddBlank').addEventListener('click', () => addPlainStep('blank'));
   $('#seqAddReaction').addEventListener('click', addReactionStep);
   $('#seqAddLock').addEventListener('click', () => addPlainStep('lock'));
+  $('#importLinks').addEventListener('click', openImport);
+  $('#importForm').addEventListener('submit', runImport);
+  $('#importFile').addEventListener('change', readImportFile);
+  $('#importClose').addEventListener('click', () => $('#importDlg').close());
   $('#saveLink').addEventListener('click', () => saveLink($('#argUrl').value, '', linkKind($('#argUrl').value, state.cmd)));
   $('#uploadHost').addEventListener('change', async () => {
     const uploadHost = $('#uploadHost').value === 'catbox' ? 'catbox' : 'pone';

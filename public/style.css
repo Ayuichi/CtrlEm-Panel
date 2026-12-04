@@ -258,6 +258,12 @@ dialog::backdrop { background: rgba(0, 0, 0, .55); }
 dialog form { display: flex; flex-direction: column; gap: 10px; }
 dialog label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
 #rawDlg { width: min(760px, 94vw); }
+#importDlg { width: min(640px, 94vw); }
+#importText { width: 100%; font-family: ui-monospace, Consolas, monospace; font-size: 12px; white-space: pre; }
+dialog label.button { flex-direction: row; font-size: inherit; color: inherit; }
+dialog label.inline { flex-direction: row; align-items: center; gap: 6px; }
+#importSkipped { max-height: 160px; }
+#importState.bad { color: var(--bad); }
 .raw { background: var(--bg); border-radius: var(--radius); padding: 10px; max-height: 60vh; overflow: auto; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 html[data-theme="light"] button.primary { box-shadow: 0 1px 2px rgba(50, 40, 100, .18); }

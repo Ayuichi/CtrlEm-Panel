@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-04
+
+### Import links
+
+**Import links**, next to Save link, saves a whole list of links into an album at once. Paste one link per line, `name | link`, or load a text file. Image, video, or sound comes from the file ending. Links with no ending are skipped unless you choose a kind for them. Links already in the library are put into the album and not added twice. The skipped lines are listed so they can be fixed. Nothing is uploaded or downloaded.
+
+Refresh the page. The panel does not need to be started again.
+
 ## 2026-11-24
 
 ### Video, wallpaper, and blank screen on Android

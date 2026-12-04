@@ -57,6 +57,8 @@ New files upload one at a time. Pick the host above the drop area:
 
 **Save link** stores a URL you already have. It does not download the file.
 
+**Import links** saves many URLs at once into an album, for files already hosted somewhere. Paste one link per line, or `name | link` to give it a name, or load a text file. Image, video, or sound is read from the file ending (`.gif`, `.mp4`, `.mp3`, and so on). Links with no ending are skipped unless you pick a kind for them. A link that is already in the library is only put into the album. Each link has to be the file itself, not a web page showing it. The panel does not check that, so a page link fails only when it is sent.
+
 **Albums** only group the file list. They are not sequences. The album menus are alphabetical. **Add all** copies the files you are currently looking at (the open album and the category filter) into the sequence. Links already in the sequence are skipped.
 
 Click a file's name to rename it in the list. The link stays the same. This is most useful for sounds, which have no picture.

@@ -71,6 +71,7 @@
           <input id="argUrl" placeholder="https://… or drop / pick a file" autocomplete="off">
           <label id="fileBtn" class="button ghost file-btn">Files…<input id="filePick" type="file" multiple hidden></label>
           <button type="button" id="saveLink" class="ghost" title="Keep this link in the selected album without uploading the file">Save link</button>
+          <button type="button" id="importLinks" class="ghost" title="Save many links at once into an album">Import links</button>
         </div>
         <label id="uploadAlbumWrap">Put uploads in
           <select id="uploadAlbum"><option value="">No album</option></select></label>
@@ -171,6 +172,31 @@
       <input id="setRate" type="number" min="1" max="20"></label>
     <p class="hint">Files up to 200 MB go to Catbox. A saved link keeps working, and each time someone opens it the 2-year inactivity clock starts over. Larger files go to Litterbox and expire. Albums here only group those saved links. CtrlEm allows 20 commands a minute.</p>
     <div class="row"><button type="button" id="setCancel" class="ghost">Cancel</button><span class="spacer"></span><button id="setSave" type="submit" class="primary">Save</button></div>
+  </form>
+</dialog>
+
+<dialog id="importDlg">
+  <form id="importForm">
+    <h2>Import links</h2>
+    <p class="hint">One link per line. A line can also be <code>name | link</code>. The links are saved in the library and the album. Nothing is uploaded or downloaded. Each link has to be the file itself, not a web page about it.</p>
+    <label>Album
+      <select id="importAlbum"></select></label>
+    <label>Links
+      <textarea id="importText" rows="10" spellcheck="false" placeholder="https://files.example/one.gif&#10;My clip | https://files.example/two.mp4"></textarea></label>
+    <div class="row">
+      <label class="button ghost file-btn">Text file…<input id="importFile" type="file" accept=".txt,.csv,text/plain" hidden></label>
+      <span class="spacer"></span>
+      <label class="inline">Links with no file ending
+        <select id="importUnknown">
+          <option value="">Skip</option>
+          <option value="image">Image</option>
+          <option value="video">Video</option>
+          <option value="audio">Sound</option>
+        </select></label>
+    </div>
+    <div id="importState" class="upload-state"></div>
+    <pre id="importSkipped" class="raw hidden"></pre>
+    <div class="row"><button type="button" id="importClose" class="ghost">Close</button><span class="spacer"></span><button id="importGo" type="submit" class="primary">Import</button></div>
   </form>
 </dialog>
 
